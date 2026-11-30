@@ -22,12 +22,11 @@ varying vec2 vUv;
 void main() {
   vec3 col = texture2D(tDiffuse, vUv).rgb;
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(col, col * vec3(0.93, 1.0, 1.07), (1.0 - l) * 0.4);
-  col = mix(col, col * vec3(1.06, 1.0, 0.95), l * 0.32);
-  col *= 1.05;
+  col = mix(col, col * vec3(0.95, 1.0, 1.05), (1.0 - l) * 0.3);
+  col = mix(col, col * vec3(1.04, 1.0, 0.96), l * 0.25);
   vec2 c = vUv - 0.5;
   float vig = 1.0 - smoothstep(0.15, 0.75, dot(c, c) * 2.0);
-  col *= mix(0.72, 1.0, vig);
+  col *= mix(0.8, 1.0, vig);
   float n = fract(sin(dot(gl_FragCoord.xy + uTime, vec2(12.9898, 78.233))) * 43758.5453);
   col += (n - 0.5) * 0.01;
   gl_FragColor = vec4(col, 1.0);
@@ -60,7 +59,10 @@ export class PostFX {
     this.viewPass = new RenderPass(viewScene, viewCamera)
     this.viewPass.clear = false
     this.viewPass.clearDepth = true
-    this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.42, 0.62, 0.85)
+    // The lit arena sits around 1.5 in the HDR buffer, so the threshold has to
+    // clear that or every wall blooms and the frame turns into white fog.
+    // Only additive effects (flash, rockets, tracers, explosions) reach it.
+    this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.28, 0.45, 2.1)
     this.gradePass = new ShaderPass(gradeShader)
     this.composer.addPass(mainPass)
     this.composer.addPass(this.viewPass)
