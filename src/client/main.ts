@@ -298,6 +298,7 @@ $('controls').onclick = () =>
       ['Jump / bunny hop', 'Hold space'],
       ['Reload', 'r'],
       ['Weapon', '1 2 3 4 5 · wheel'],
+      ['Recenter view', 'v'],
       ['Score', 'tab'],
       ['Menu', 'esc'],
     ]
@@ -343,6 +344,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code)
   if (weaponByKey[e.code]) weapon = weaponByKey[e.code]
   if (e.code === 'KeyR') reload = true
+  if (e.code === 'KeyV') pitch = 0
 })
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code)
@@ -358,8 +360,12 @@ document.addEventListener('pointerlockchange', () => {
 canvas.addEventListener('mousemove', (e) => {
   if (!running()) return
   const scale = 0.002 * sensitivity * (scoped ? 0.42 : 1)
-  yaw -= e.movementX * scale
-  pitch = Math.max(-1.48, Math.min(1.48, pitch - e.movementY * scale))
+  // Pointer lock can deliver one huge movement on the first event; without a
+  // cap that single spike pins the camera at the sky.
+  const mx = Math.max(-140, Math.min(140, e.movementX))
+  const my = Math.max(-140, Math.min(140, e.movementY))
+  yaw -= mx * scale
+  pitch = Math.max(-1.48, Math.min(1.48, pitch - my * scale))
   yaw = ((((yaw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI
 })
 canvas.addEventListener('mouseleave', () => { if (freeLook) { fire = aim = false } })

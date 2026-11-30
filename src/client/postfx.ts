@@ -34,10 +34,16 @@ void main() {
 }
 
 export class PostFX {
+  private readonly renderer: T.WebGLRenderer
+  private readonly scene: T.Scene
+  private readonly camera: T.Camera
+  private readonly viewScene: T.Scene
+  private readonly viewCamera: T.Camera
   private readonly composer: EffectComposer
   private readonly viewPass: RenderPass
   private readonly bloom: UnrealBloomPass
   private readonly gradePass: ShaderPass
+  private enabled = false
   private window = 0
   private slow = 0
 
@@ -48,6 +54,14 @@ export class PostFX {
     viewScene: T.Scene,
     viewCamera: T.Camera,
   ) {
+    this.renderer = renderer
+    this.scene = scene
+    this.camera = camera
+    this.viewScene = viewScene
+    this.viewCamera = viewCamera
+    // The post chain is opt-in until it has been looked at on real hardware.
+    // Without it the frame takes exactly the path the game always took.
+    this.enabled = new URLSearchParams(location.search).get('post') === 'on'
     // Half-float keeps HDR for the bloom chain; samples keeps the MSAA that
     // the composer would otherwise drop.
     const target = new T.WebGLRenderTarget(1, 1, {
@@ -61,7 +75,6 @@ export class PostFX {
     this.viewPass.clearDepth = true
     // The lit arena sits around 1.5 in the HDR buffer, so the threshold has to
     // clear that or every wall blooms and the frame turns into white fog.
-    // Only additive effects (flash, rockets, tracers, explosions) reach it.
     this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.28, 0.45, 2.1)
     this.gradePass = new ShaderPass(gradeShader)
     this.composer.addPass(mainPass)
@@ -76,18 +89,34 @@ export class PostFX {
   }
 
   render(dt: number, viewmodel: boolean) {
-    this.viewPass.enabled = viewmodel
-    this.gradePass.uniforms.uTime.value += dt
-    this.composer.render(dt)
-    // Keep the no-frame-drops promise: if the bloom chain cannot hold 48 fps
-    // for two seconds straight, the scene carries on without it.
-    if (!this.bloom.enabled) return
-    this.window += dt
-    if (dt > 0.021) this.slow += dt
-    if (this.window >= 2) {
-      if (this.slow > 1.2) this.bloom.enabled = false
-      this.window = 0
-      this.slow = 0
+    if (this.enabled) {
+      try {
+        this.viewPass.enabled = viewmodel
+        this.gradePass.uniforms.uTime.value += dt
+        this.composer.render(dt)
+        // Keep the no-frame-drops promise: if the bloom chain cannot hold
+        // 48 fps for two seconds straight, the scene carries on without it.
+        if (this.bloom.enabled) {
+          this.window += dt
+          if (dt > 0.021) this.slow += dt
+          if (this.window >= 2) {
+            if (this.slow > 1.2) this.bloom.enabled = false
+            this.window = 0
+            this.slow = 0
+          }
+        }
+        return
+      } catch {
+        // Anything wrong in the composer must never cost the arena.
+        this.enabled = false
+      }
+    }
+    this.renderer.autoClear = true
+    this.renderer.render(this.scene, this.camera)
+    if (viewmodel) {
+      this.renderer.autoClear = false
+      this.renderer.clearDepth()
+      this.renderer.render(this.viewScene, this.viewCamera)
     }
   }
 }
