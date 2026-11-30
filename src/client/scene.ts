@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { PostFX } from './postfx'
 import { boxes, type Vec3 } from '../shared/world'
 import { EYE, WEAPONS, spray, weaponOrder, type Weapon } from '../shared/physics'
 import type { GameEvent, Player } from '../shared/protocol'
@@ -163,6 +164,7 @@ export class World {
   stoneSurface!: T.CanvasTexture
   woodSurface!: T.CanvasTexture
   glow!: T.CanvasTexture
+  post!: PostFX
   kick = 0
   slash = 0
   reload = 0
@@ -223,6 +225,13 @@ export class World {
     this.flashLight = new T.PointLight(0xffd8a0, 0, 3.4, 2)
     this.flashLight.position.set(0, 0.1, -0.9)
     this.viewScene.add(this.flashLight)
+    this.post = new PostFX(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.viewScene,
+      this.viewCamera,
+    )
     this.resize()
     window.addEventListener('resize', () => this.resize())
   }
@@ -230,6 +239,7 @@ export class World {
     const w = innerWidth,
       h = innerHeight
     this.renderer.setSize(w, h, false)
+    this.post?.setSize(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.viewCamera.aspect = w / h
@@ -1109,13 +1119,7 @@ export class World {
         -0.03 - reload * 0.5 + this.slash * 0.7,
       )
     }
-    this.renderer.autoClear = true
-    this.renderer.render(this.scene, this.camera)
     this.renderer.shadowMap.autoUpdate = false
-    if (local && look && !idle) {
-      this.renderer.autoClear = false
-      this.renderer.clearDepth()
-      this.renderer.render(this.viewScene, this.viewCamera)
-    }
+    this.post.render(dt, !!local && !!look && !idle)
   }
 }
