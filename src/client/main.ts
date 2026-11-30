@@ -505,7 +505,8 @@ function frame(now: number) {
     )
 }
 requestAnimationFrame(frame)
-if (matchMedia('(pointer: coarse)').matches) {
-  $('unsupported').hidden = false
-  $('play').setAttribute('disabled', '')
+// A touchscreen laptop still has a real mouse and keyboard, so this must never
+// block play. A touch-only device just gets a short, non-blocking notice.
+if (!matchMedia('(any-pointer: fine)').matches) {
+  toast('Best played with a mouse and keyboard.')
 }
