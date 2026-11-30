@@ -1,0 +1,91 @@
+import * as T from 'three'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+
+// One full-screen pass: grade, vignette and a dither grain. Single texture
+// fetch, so the whole pass costs a fraction of a millisecond at 1080p.
+const gradeShader = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 } },
+  vertexShader: /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+  fragmentShader: /* glsl */ `
+uniform sampler2D tDiffuse;
+uniform float uTime;
+varying vec2 vUv;
+void main() {
+  vec3 col = texture2D(tDiffuse, vUv).rgb;
+  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(col, col * vec3(0.93, 1.0, 1.07), (1.0 - l) * 0.4);
+  col = mix(col, col * vec3(1.06, 1.0, 0.95), l * 0.32);
+  col *= 1.05;
+  vec2 c = vUv - 0.5;
+  float vig = 1.0 - smoothstep(0.15, 0.75, dot(c, c) * 2.0);
+  col *= mix(0.72, 1.0, vig);
+  float n = fract(sin(dot(gl_FragCoord.xy + uTime, vec2(12.9898, 78.233))) * 43758.5453);
+  col += (n - 0.5) * 0.01;
+  gl_FragColor = vec4(col, 1.0);
+}`,
+}
+
+export class PostFX {
+  private readonly composer: EffectComposer
+  private readonly viewPass: RenderPass
+  private readonly bloom: UnrealBloomPass
+  private readonly gradePass: ShaderPass
+  private window = 0
+  private slow = 0
+
+  constructor(
+    renderer: T.WebGLRenderer,
+    scene: T.Scene,
+    camera: T.Camera,
+    viewScene: T.Scene,
+    viewCamera: T.Camera,
+  ) {
+    // Half-float keeps HDR for the bloom chain; samples keeps the MSAA that
+    // the composer would otherwise drop.
+    const target = new T.WebGLRenderTarget(1, 1, {
+      type: T.HalfFloatType,
+      samples: 4,
+    })
+    this.composer = new EffectComposer(renderer, target)
+    const mainPass = new RenderPass(scene, camera)
+    this.viewPass = new RenderPass(viewScene, viewCamera)
+    this.viewPass.clear = false
+    this.viewPass.clearDepth = true
+    this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.42, 0.62, 0.85)
+    this.gradePass = new ShaderPass(gradeShader)
+    this.composer.addPass(mainPass)
+    this.composer.addPass(this.viewPass)
+    this.composer.addPass(this.bloom)
+    this.composer.addPass(this.gradePass)
+    this.composer.addPass(new OutputPass())
+  }
+
+  setSize(width: number, height: number) {
+    this.composer.setSize(width, height)
+  }
+
+  render(dt: number, viewmodel: boolean) {
+    this.viewPass.enabled = viewmodel
+    this.gradePass.uniforms.uTime.value += dt
+    this.composer.render(dt)
+    // Keep the no-frame-drops promise: if the bloom chain cannot hold 48 fps
+    // for two seconds straight, the scene carries on without it.
+    if (!this.bloom.enabled) return
+    this.window += dt
+    if (dt > 0.021) this.slow += dt
+    if (this.window >= 2) {
+      if (this.slow > 1.2) this.bloom.enabled = false
+      this.window = 0
+      this.slow = 0
+    }
+  }
+}
