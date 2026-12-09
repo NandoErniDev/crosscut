@@ -39,11 +39,13 @@ export class PostFX {
   private readonly camera: T.Camera
   private readonly viewScene: T.Scene
   private readonly viewCamera: T.Camera
-  private readonly composer: EffectComposer
-  private readonly viewPass: RenderPass
-  private readonly bloom: UnrealBloomPass
-  private readonly gradePass: ShaderPass
+  private composer?: EffectComposer
+  private viewPass?: RenderPass
+  private bloom?: UnrealBloomPass
+  private gradePass?: ShaderPass
   private enabled = false
+  private width = 1
+  private height = 1
   private window = 0
   private slow = 0
 
@@ -62,45 +64,54 @@ export class PostFX {
     // The post chain is opt-in until it has been looked at on real hardware.
     // Without it the frame takes exactly the path the game always took.
     this.enabled = new URLSearchParams(location.search).get('post') === 'on'
-    // Half-float keeps HDR for the bloom chain; samples keeps the MSAA that
-    // the composer would otherwise drop.
+  }
+
+  setSize(width: number, height: number) {
+    this.width = width
+    this.height = height
+    this.composer?.setSize(width, height)
+  }
+
+  // Nothing above allocates a render target: the half-float buffers, the MSAA
+  // samples and the bloom mip chain only exist once someone asks for the chain.
+  // A player without ?post=on therefore pays neither VRAM nor startup time.
+  private build() {
     const target = new T.WebGLRenderTarget(1, 1, {
       type: T.HalfFloatType,
       samples: 4,
     })
-    this.composer = new EffectComposer(renderer, target)
-    const mainPass = new RenderPass(scene, camera)
-    this.viewPass = new RenderPass(viewScene, viewCamera)
+    const composer = new EffectComposer(this.renderer, target)
+    this.viewPass = new RenderPass(this.viewScene, this.viewCamera)
     this.viewPass.clear = false
     this.viewPass.clearDepth = true
     // The lit arena sits around 1.5 in the HDR buffer, so the threshold has to
     // clear that or every wall blooms and the frame turns into white fog.
     this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.28, 0.45, 2.1)
     this.gradePass = new ShaderPass(gradeShader)
-    this.composer.addPass(mainPass)
-    this.composer.addPass(this.viewPass)
-    this.composer.addPass(this.bloom)
-    this.composer.addPass(this.gradePass)
-    this.composer.addPass(new OutputPass())
-  }
-
-  setSize(width: number, height: number) {
-    this.composer.setSize(width, height)
+    composer.addPass(new RenderPass(this.scene, this.camera))
+    composer.addPass(this.viewPass)
+    composer.addPass(this.bloom)
+    composer.addPass(this.gradePass)
+    composer.addPass(new OutputPass())
+    composer.setSize(this.width, this.height)
+    this.composer = composer
+    return composer
   }
 
   render(dt: number, viewmodel: boolean) {
     if (this.enabled) {
       try {
-        this.viewPass.enabled = viewmodel
-        this.gradePass.uniforms.uTime.value += dt
-        this.composer.render(dt)
+        const composer = this.composer ?? this.build()
+        this.viewPass!.enabled = viewmodel
+        this.gradePass!.uniforms.uTime.value += dt
+        composer.render(dt)
         // Keep the no-frame-drops promise: if the bloom chain cannot hold
         // 48 fps for two seconds straight, the scene carries on without it.
-        if (this.bloom.enabled) {
+        if (this.bloom!.enabled) {
           this.window += dt
           if (dt > 0.021) this.slow += dt
           if (this.window >= 2) {
-            if (this.slow > 1.2) this.bloom.enabled = false
+            if (this.slow > 1.2) this.bloom!.enabled = false
             this.window = 0
             this.slow = 0
           }
@@ -109,6 +120,7 @@ export class PostFX {
       } catch {
         // Anything wrong in the composer must never cost the arena.
         this.enabled = false
+        this.composer = undefined
       }
     }
     this.renderer.autoClear = true
