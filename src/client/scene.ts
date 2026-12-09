@@ -205,6 +205,9 @@ export class World {
       near: 1,
       far: 120,
     })
+    // three does not refresh the shadow camera on its own. Without this line the
+    // ortho box stays at the 10 m default and only the arena centre gets shadows.
+    sun.shadow.camera.updateProjectionMatrix()
     sun.shadow.bias = -0.0004
     sun.shadow.normalBias = 0.035
     this.scene.add(sun)
@@ -217,7 +220,9 @@ export class World {
     this.buildMap()
     this.buildEffects()
     this.buildDust()
-    this.scene.add(new T.HemisphereLight(0xf0f5ff, 0x8d6955, 3))
+    // This fill belongs to the view model. Adding it to the arena washed every
+    // wall out to a flat pale beige.
+    this.viewScene.add(new T.HemisphereLight(0xf0f5ff, 0x8d6955, 3))
     const light = new T.DirectionalLight(0xffe4bf, 4)
     light.position.set(-2, 4, 1)
     this.viewScene.add(light)
@@ -1119,7 +1124,10 @@ export class World {
         -0.03 - reload * 0.5 + this.slash * 0.7,
       )
     }
-    this.renderer.shadowMap.autoUpdate = false
+    // three allocates the shadow depth texture inside the first shadow pass.
+    // If that pass never runs, every lit material samples a plain texture with a
+    // depth sampler, the driver drops the draw call and the arena is invisible.
+    // The pass is depth-only and cheap, so keep it on every frame.
     this.post.render(dt, !!local && !!look && !idle)
   }
 }
