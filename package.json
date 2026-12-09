@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build && bun scripts/build-worker.ts",
+    "build:lobby": "bun scripts/build-lobby.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "bun test tests",
     "preview": "wrangler dev --local --port 8796"
