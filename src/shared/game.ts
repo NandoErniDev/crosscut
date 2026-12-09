@@ -11,8 +11,9 @@ import {
   type Input,
   type Weapon,
 } from './physics'
-import { direction, rayBox, spawns, wallDistance, waypoints } from './world'
+import { activeMap, direction, rayBox, spawns, wallDistance, waypoints } from './world'
 import { route } from './navigation'
+import { DEFAULT_MODE, MODES, type ModeDefinition, type ModeId } from './modes'
 import type { Vec3 } from './world'
 import type { GameEvent, Player, Snapshot, Stats } from './protocol'
 type Actor = {
@@ -45,8 +46,7 @@ type Rocket = {
   vz: number
   life: number
 }
-const KILL_LIMIT = 25,
-  REGEN_DELAY = 5,
+const REGEN_DELAY = 5,
   REGEN_RATE = 16,
   RESPAWN_TIME = 1.8,
   ROCKET_SPEED = 32,
@@ -56,11 +56,16 @@ export class Game {
   events: GameEvent[] = []
   rockets: Rocket[] = []
   time = 0
-  roundEnds = 240
+  mode: ModeDefinition
+  roundEnds: number
   restartAt = 0
   roundId = crypto.randomUUID()
   onResult?: (id: string, stats: Stats) => void
-  add(id: string, name: string, bot = false) {
+  constructor(mode: ModeId = DEFAULT_MODE) {
+    this.mode = MODES[mode]
+    this.roundEnds = this.mode.roundSeconds
+  }
+  add(id: string, name: string, bot = false, team = -1) {
     if (this.actors.has(id)) return this.actors.get(id)!.p
     const a: Actor = {
       p: {
@@ -81,6 +86,7 @@ export class Game {
         protectedUntil: 0,
         ack: 0,
         bot,
+        team,
         shot: 0,
       },
       input: idleInput(),
@@ -122,6 +128,7 @@ export class Game {
     }
   }
   spawn(a: Actor) {
+    const weapon = this.mode.weapon ?? 'rifle'
     const choices = spawns
       .map((s) => ({
         s,
@@ -138,8 +145,8 @@ export class Game {
       yaw: s.yaw,
       pitch: 0,
       health: 100,
-      weapon: 'rifle' as Weapon,
-      ammo: WEAPONS.rifle.mag,
+      weapon: weapon as Weapon,
+      ammo: WEAPONS[weapon].mag,
       mags: fullMags(),
       lastHit: this.time - REGEN_DELAY,
       reloadUntil: 0,
@@ -173,7 +180,7 @@ export class Game {
     this.time += DT
     if (this.restartAt) {
       if (this.time >= this.restartAt) {
-        this.roundEnds = this.time + 240
+        this.roundEnds = this.time + this.mode.roundSeconds
         this.restartAt = 0
         this.roundId = crypto.randomUUID()
         this.rockets.length = 0
@@ -185,16 +192,34 @@ export class Game {
       }
       return
     }
+    const scores = this.teamScores()
     if (
       this.time >= this.roundEnds ||
-      [...this.actors.values()].some((a) => a.p.kills >= KILL_LIMIT)
+      (this.mode.teams
+        ? Math.max(...scores) >= this.mode.killLimit
+        : [...this.actors.values()].some(
+            (a) => a.p.kills >= this.mode.killLimit,
+          ))
     ) {
       const ranked = [...this.actors.values()].sort(
         (a, b) => b.p.kills - a.p.kills || a.p.deaths - b.p.deaths,
       )
-      const winner = ranked[0]?.p.kills > 0 ? ranked[0] : null
-      if (winner) winner.earned.wins++
-      this.events.push({ type: 'round', winner: winner?.p.id ?? null })
+      let winners: Actor[] = []
+      if (this.mode.teams) {
+        const team = scores[0] === scores[1] ? -1 : scores[0] > scores[1] ? 0 : 1
+        if (team >= 0)
+          winners = [...this.actors.values()].filter((a) => a.p.team === team)
+        this.events.push({
+          type: 'round',
+          winner: winners[0]?.p.id ?? null,
+          team: team >= 0 ? team : undefined,
+        })
+      } else {
+        const winner = ranked[0]?.p.kills ? ranked[0] : null
+        if (winner) winners = [winner]
+        this.events.push({ type: 'round', winner: winner?.p.id ?? null })
+      }
+      for (const winner of winners) winner.earned.wins++
       for (const a of this.actors.values()) this.save(a, true)
       this.restartAt = this.time + 9
       return
@@ -226,7 +251,15 @@ export class Game {
       const i = a.input
       p.yaw = i.yaw
       p.pitch = i.pitch
-      if (i.weapon !== p.weapon) {
+      if (this.mode.weapon) {
+        if (p.weapon !== this.mode.weapon) {
+          p.weapon = this.mode.weapon
+          p.reloadUntil = 0
+          p.ammo = p.weapon === 'knife' ? 0 : p.mags[p.weapon]
+          a.spin = 0
+          a.nextShot = Math.max(a.nextShot, this.time + 0.12)
+        }
+      } else if (i.weapon !== p.weapon) {
         p.weapon = i.weapon
         p.reloadUntil = 0
         p.ammo = p.weapon === 'knife' ? 0 : p.mags[p.weapon]
@@ -278,6 +311,13 @@ export class Game {
   ) {
     const v = victim.p
     if (v.health <= 0 || v.protectedUntil > this.time) return false
+    if (
+      this.mode.teams &&
+      killer &&
+      killer !== victim &&
+      killer.p.team === v.team
+    )
+      return false
     v.health = Math.max(0, v.health - Math.max(1, Math.round(amount)))
     v.lastHit = this.time
     if (v.health > 0) return false
@@ -332,7 +372,12 @@ export class Game {
       head = false
     for (const other of this.actors.values()) {
       const q = other.p
-      if (q.id === p.id || q.health <= 0 || q.protectedUntil > this.time)
+      if (
+        q.id === p.id ||
+        q.health <= 0 ||
+        q.protectedUntil > this.time ||
+        (this.mode.teams && q.team === p.team)
+      )
         continue
       const position = q
       const d = rayBox(
@@ -368,7 +413,11 @@ export class Game {
           : 1
       this.damage(
         victim,
-        head && spec.head > 0 ? spec.head : spec.damage * falloff,
+        this.mode.oneShot
+          ? 500
+          : head && spec.head > 0
+            ? spec.head
+            : spec.damage * falloff,
         a,
         head,
         p.weapon,
@@ -396,7 +445,12 @@ export class Game {
           nearest = length
         for (const a of this.actors.values()) {
           const q = a.p
-          if (q.id === r.owner || q.health <= 0) continue
+          if (
+            q.id === r.owner ||
+            q.health <= 0 ||
+            (this.mode.teams && q.team === this.actors.get(r.owner)?.p.team)
+          )
+            continue
           const d = rayBox(
             { x: r.x, y: r.y, z: r.z },
             dir,
@@ -469,9 +523,14 @@ export class Game {
     i.seq = ++a.lastSeq
     i.yaw = p.yaw
     i.pitch = p.pitch
-    i.weapon = p.weapon
+    i.weapon = this.mode.weapon ?? p.weapon
     const targets = [...this.actors.values()]
-      .filter((b) => b !== a && b.p.health > 0)
+      .filter(
+        (b) =>
+          b !== a &&
+          b.p.health > 0 &&
+          (!this.mode.teams || b.p.team !== p.team),
+      )
       .map((b) => ({ b, d: Math.hypot(p.x - b.p.x, p.z - b.p.z) }))
       .sort((a, b) => a.d - b.d)
     const visible = targets.filter((target) => {
@@ -500,14 +559,15 @@ export class Game {
       i.pitch =
         Math.atan2(q.y + 0.95 - (p.y + EYE), seen.d) +
         Math.cos(this.time * 2.6 + a.skill * 7) * jitter * 0.5
-      i.weapon =
-        p.weapon === 'minigun'
-          ? seen.d > 12
-            ? 'rifle'
-            : 'minigun'
-          : seen.d < 8
-            ? 'minigun'
-            : p.weapon
+      if (!this.mode.weapon)
+        i.weapon =
+          p.weapon === 'minigun'
+            ? seen.d > 12
+              ? 'rifle'
+              : 'minigun'
+            : seen.d < 8
+              ? 'minigun'
+              : p.weapon
       i.fire =
         Math.sin(this.time * (3.1 + a.skill * 0.6) + a.skill * 20) > 0.25 &&
         this.time > a.hold &&
@@ -549,6 +609,12 @@ export class Game {
     if (p.ammo === 0) i.reload = true
     a.input = i
   }
+  teamScores(): [number, number] {
+    const scores: [number, number] = [0, 0]
+    for (const a of this.actors.values())
+      if (a.p.team === 0 || a.p.team === 1) scores[a.p.team] += a.p.kills
+    return scores
+  }
   snapshot(): Snapshot {
     return {
       type: 'snapshot',
@@ -556,6 +622,10 @@ export class Game {
       roundEnds: this.roundEnds,
       restartAt: this.restartAt,
       roundId: this.roundId,
+      mode: this.mode.id,
+      mapId: activeMap.id,
+      scoreLimit: this.mode.killLimit,
+      teamScores: this.mode.teams ? this.teamScores() : null,
       players: [...this.actors.values()].map((a) => ({
         ...a.p,
         mags: { ...a.p.mags },

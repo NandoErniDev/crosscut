@@ -4,6 +4,15 @@ import './style.css'
 import { World } from './scene'
 import { Sound } from './audio'
 import { DT, idleInput, WEAPONS, weaponOrder, type Input, type Weapon } from '../shared/physics'
+import { DEFAULT_MAP, MAP_IDS, MAPS, isMapId, type MapId } from '../shared/maps'
+import {
+  DEFAULT_MODE,
+  MODE_IDS,
+  MODES,
+  TEAM_NAMES,
+  isModeId,
+  type ModeId,
+} from '../shared/modes'
 import type { Player, Snapshot } from '../shared/protocol'
 import { SoloSession, readStats } from '../shared/session'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -14,8 +23,8 @@ const logo = `<svg class="brand-mark" viewBox="0 0 36 32" aria-hidden="true"><pa
 $('app').innerHTML = `
  <div id="menu" class="menu">
   <header>${logo}<span class="wordmark">Crosscut</span><div class="header-right"><button id="statsButton" class="quiet">Your record</button></div></header>
-  <main class="entry"><div class="eyebrow"><span class="live-dot"></span> Solo deathmatch</div><h1>Make<br>your mark.</h1><div class="play-panel"><div class="name-field">${icon('user')}<input id="nickname" maxlength="20" aria-label="Player name" placeholder="Your name" autocomplete="off" spellcheck="false"></div><button id="play" class="primary">Play now ${icon('arrow')}</button></div></main>
-  <div class="map-caption"><span class="map-line"></span><div><span>Quarry</span><small>First to 25</small></div><span class="map-number">01</span></div>
+  <main class="entry"><div class="eyebrow"><span class="live-dot"></span><span id="menuMode">Solo deathmatch</span></div><h1>Make<br>your mark.</h1><div class="play-panel"><div class="name-field">${icon('user')}<input id="nickname" maxlength="20" aria-label="Player name" placeholder="Your name" autocomplete="off" spellcheck="false"></div><button id="play" class="primary">Play now ${icon('arrow')}</button></div><div class="setup"><div class="setup-row"><span>Map</span><div class="chips" id="mapOptions">${MAP_IDS.map((id) => `<button class="chip" data-map="${id}">${MAPS[id].name}</button>`).join('')}</div></div><div class="setup-row"><span>Mode</span><div class="chips" id="modeOptions">${MODE_IDS.map((id) => `<button class="chip" data-mode="${id}">${MODES[id].short}</button>`).join('')}</div></div></div></main>
+  <div class="map-caption"><span class="map-line"></span><div><span id="mapName">Quarry</span><small id="mapBlurb">First to 25</small></div><span class="map-number" id="mapNumber">01</span></div>
   <footer><button id="controls" class="quiet">${icon('target')} Controls</button><button id="settings" class="quiet">${icon('gear')} Settings</button></footer>
  </div>
  <div id="hud" hidden><div class="match-top"><span id="matchName">Quarry</span><div id="matchClock">4:00</div><span id="matchScore">0 / 25</span></div><div class="connection"><span id="fps">— fps</span></div><div id="feed"></div><div id="crosshair"><i></i><i></i><i></i><i></i></div><div id="hitmarker"></div><div id="damage"></div><div id="lowHealth"></div><div id="killConfirm"></div><div id="respawn" hidden></div><div class="health"><span class="health-icon">+</span><span id="health">100</span><div class="health-track"><i id="healthBar"></i></div></div><div class="weapon"><div class="weapon-title"><span id="weaponName">Ak-47</span><kbd id="weaponKey">1</kbd></div><div id="ammo">30 <small>/ 30</small></div><div id="reloadProgress"><i></i></div></div><div id="weapons"></div><div id="scope" hidden><i class="scope-h"></i><i class="scope-v"></i><b class="scope-ring"></b></div><div class="game-bottom"><span id="speed"></span><span><kbd>tab</kbd> Score <kbd>esc</kbd> Menu</span></div></div>
@@ -55,7 +64,13 @@ const storage = {
   setItem(key: string, value: string) { try { localStorage.setItem(key, value) } catch { toast('Browser storage is unavailable.') } },
 }
 let sensitivity = Number(storage.getItem('crosscut-sensitivity') ?? 1),
-  volume = Number(storage.getItem('crosscut-volume') ?? 0.5)
+  volume = Number(storage.getItem('crosscut-volume') ?? 0.5),
+  mapChoice: MapId = isMapId(storage.getItem('crosscut-map'))
+    ? (storage.getItem('crosscut-map') as MapId)
+    : DEFAULT_MAP,
+  modeChoice: ModeId = isModeId(storage.getItem('crosscut-mode'))
+    ? (storage.getItem('crosscut-mode') as ModeId)
+    : DEFAULT_MODE
 world.fov = Number(storage.getItem('crosscut-fov') ?? 85)
 sound.setVolume(volume)
 $<HTMLInputElement>('nickname').value =
@@ -92,6 +107,21 @@ $('weapons').innerHTML = weaponOrder
 const slots = [...$('weapons').children] as HTMLElement[]
 const active = () => !!session
 const running = () => !!session && !session.paused
+const forcedWeapon = () => MODES[latest?.mode ?? modeChoice].weapon
+function refreshSetup(preview = false) {
+  const map = MAPS[mapChoice],
+    mode = MODES[modeChoice]
+  for (const button of [...$('mapOptions').children] as HTMLElement[])
+    button.classList.toggle('active', button.dataset.map === mapChoice)
+  for (const button of [...$('modeOptions').children] as HTMLElement[])
+    button.classList.toggle('active', button.dataset.mode === modeChoice)
+  $('menuMode').textContent = mode.menu
+  $('mapName').textContent = map.name
+  $('mapBlurb').textContent = `${mode.tagline} · ${map.blurb}`
+  $('mapNumber').textContent = map.number
+  if (preview && world.mapId !== mapChoice) world.loadMap(mapChoice)
+}
+refreshSetup(true)
 
 function toast(message: string) {
   $('toast').textContent = message
@@ -144,13 +174,17 @@ function lock() {
 function start() {
   const name = $<HTMLInputElement>('nickname').value.trim() || 'You'
   storage.setItem('crosscut-name', name)
-  session = new SoloSession(name, storage)
+  if (world.mapId !== mapChoice) world.loadMap(mapChoice)
+  session = new SoloSession(name, storage, {
+    mapId: mapChoice,
+    modeId: modeChoice,
+  })
   latest = session.game.snapshot()
   previous = latest
   local = latest.players.find(p => p.id === selfId)!
   yaw = local.yaw
   pitch = local.pitch
-  weapon = 'rifle'
+  weapon = MODES[modeChoice].weapon ?? 'rifle'
   lastRound = latest.roundId
   lastReload = 0
   world.reload = 0
@@ -188,7 +222,7 @@ function receive(s: Snapshot) {
   if (respawned || round) {
     yaw = p.yaw
     pitch = p.pitch
-    weapon = 'rifle'
+    weapon = MODES[s.mode].weapon ?? 'rifle'
     world.kick = 0
     previous = s
     clearInput()
@@ -328,6 +362,22 @@ $('statsButton').onclick = () => {
   )
 }
 $('play').onclick = start
+$('mapOptions').onclick = (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLElement>('[data-map]')
+  const id = button?.dataset.map
+  if (!isMapId(id)) return
+  mapChoice = id
+  storage.setItem('crosscut-map', id)
+  refreshSetup(true)
+}
+$('modeOptions').onclick = (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLElement>('[data-mode]')
+  const id = button?.dataset.mode
+  if (!isModeId(id)) return
+  modeChoice = id
+  storage.setItem('crosscut-mode', id)
+  refreshSetup()
+}
 $('resume').onclick = lock
 $('freeLook').onclick = () => resume(false)
 $('leave').onclick = leave
@@ -342,7 +392,8 @@ window.addEventListener('keydown', (e) => {
   if (!running()) return
   if (e.code === 'Tab') { tab = true; updateScore() }
   keys.add(e.code)
-  if (weaponByKey[e.code]) weapon = weaponByKey[e.code]
+  if (weaponByKey[e.code] && !forcedWeapon())
+    weapon = weaponByKey[e.code]
   if (e.code === 'KeyR') reload = true
   if (e.code === 'KeyV') pitch = 0
 })
@@ -382,8 +433,13 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault())
 canvas.addEventListener('wheel', (e) => {
   if (running()) {
     e.preventDefault()
-    const i = weaponOrder.indexOf(weapon)
-    weapon = weaponOrder[(i + (e.deltaY > 0 ? 1 : weaponOrder.length - 1)) % weaponOrder.length]
+    if (!forcedWeapon()) {
+      const i = weaponOrder.indexOf(weapon)
+      weapon =
+        weaponOrder[
+          (i + (e.deltaY > 0 ? 1 : weaponOrder.length - 1)) % weaponOrder.length
+        ]
+    }
   }
 }, { passive: false })
 function updateScore() {
@@ -391,24 +447,37 @@ function updateScore() {
   if (!s) return
   $('scoreboard').hidden = !running() || !(tab || s.restartAt)
   if ($('scoreboard').hidden) return
-  const ranked = [...s.players].sort(
-    (a, b) => b.kills - a.kills || a.deaths - b.deaths,
-  )
-  $('scoreLabel').textContent = s.restartAt ? 'Round complete' : 'Deathmatch'
+  const mode = MODES[s.mode],
+    map = MAPS[s.mapId],
+    score = s.teamScores,
+    team = score ? (score[0] === score[1] ? -1 : score[0] > score[1] ? 0 : 1) : -1,
+    ranked = [...s.players].sort(
+      (a, b) =>
+        (score ? a.team - b.team : 0) ||
+        b.kills - a.kills ||
+        a.deaths - b.deaths,
+    )
+  $('scoreLabel').textContent = s.restartAt ? 'Round complete' : mode.name
   $('scoreTitle').textContent = s.restartAt
-    ? ranked[0]?.kills
-      ? ranked[0].id === selfId
-        ? 'Your round.'
-        : ranked[0].name + ' wins'
-      : 'Good warm-up.'
-    : 'Quarry'
+    ? score
+      ? team === -1
+        ? 'Draw.'
+        : `${TEAM_NAMES[team as 0 | 1]} wins`
+      : ranked[0]?.kills
+        ? ranked[0].id === selfId
+          ? 'Your round.'
+          : ranked[0].name + ' wins'
+        : 'Good warm-up.'
+    : score
+      ? `${map.name} · ${score[0]}–${score[1]}`
+      : map.name
   $('roundCountdown').textContent = s.restartAt
     ? 'Next round in ' + Math.max(0, Math.ceil(s.restartAt - s.time))
     : ''
   $('scoreRows').innerHTML = ranked
     .map(
       (p, n) =>
-        `<div class="score-row ${p.id === selfId ? 'self' : ''}"><span><b>${n + 1}</b>${esc(p.name)}${p.bot ? '<small>Bot</small>' : ''}</span><span>${p.kills}</span><span>${p.deaths}</span></div>`,
+        `<div class="score-row ${p.id === selfId ? 'self' : ''}"><span><b>${n + 1}</b>${score ? `<i class="team-dot team-${p.team}"></i>` : ''}${esc(p.name)}${p.bot ? '<small>Bot</small>' : ''}</span><span>${p.kills}</span><span>${p.deaths}</span></div>`,
     )
     .join('')
 }
@@ -417,10 +486,16 @@ function displayHud() {
   const p = local,
     s = latest,
     spec = WEAPONS[weapon],
+    mode = MODES[s.mode],
     remaining = Math.max(0, Math.ceil(s.roundEnds - s.time))
   $('matchClock').textContent =
     Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
-  $('matchScore').textContent = p.kills + ' / 25'
+  $('matchName').textContent = `${MAPS[s.mapId].name} · ${mode.short}`
+  $('matchScore').textContent = s.teamScores
+    ? `${s.teamScores[0]}–${s.teamScores[1]} / ${s.scoreLimit}`
+    : `${p.kills} / ${s.scoreLimit}`
+  $('weapons').hidden = !!mode.weapon
+  if (mode.weapon) weapon = mode.weapon
   $('health').textContent = String(Math.round(p.health))
   $('healthBar').style.width = p.health + '%'
   $('healthBar').className = p.health <= 34 ? 'low' : ''

@@ -158,4 +158,46 @@ describe('combat', () => {
     g.fire(a)
     expect(b.p.health).toBe(100)
   })
+  test('team mode blocks friendly fire and ends on team score', () => {
+    const g = new Game('tdm')
+    g.add('a', 'A', false, 0)
+    g.add('b', 'B', false, 0)
+    g.add('c', 'C', false, 1)
+    const a = g.actors.get('a')!,
+      b = g.actors.get('b')!,
+      c = g.actors.get('c')!
+    Object.assign(a.p, body(0, 0, 12), {
+      yaw: 0,
+      pitch: -0.04,
+      protectedUntil: 0,
+    })
+    Object.assign(b.p, body(0, 0, 8), { protectedUntil: 0 })
+    Object.assign(c.p, body(4, 0, 8), { protectedUntil: 0 })
+    g.fire(a)
+    expect(b.p.health).toBe(100)
+    Object.assign(c.p, body(0, 0, 7), { protectedUntil: 0 })
+    Object.assign(b.p, body(4, 0, 7))
+    g.fire(a)
+    expect(c.p.health).toBeLessThan(100)
+    c.p.kills = 40
+    g.tick()
+    expect(g.restartAt).toBeGreaterThan(g.time)
+  })
+  test('one shot mode kills a full health target with one sniper hit', () => {
+    const g = new Game('instagib')
+    g.add('a', 'A')
+    g.add('b', 'B')
+    const a = g.actors.get('a')!,
+      b = g.actors.get('b')!
+    Object.assign(a.p, body(0, 0, 12), {
+      yaw: 0,
+      pitch: -0.04,
+      protectedUntil: 0,
+    })
+    Object.assign(b.p, body(0, 0, 7), { protectedUntil: 0 })
+    expect(a.p.weapon).toBe('sniper')
+    g.fire(a)
+    expect(b.p.health).toBe(0)
+    expect(a.p.kills).toBe(1)
+  })
 })

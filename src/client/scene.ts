@@ -1,16 +1,16 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { PostFX } from './postfx'
-import { boxes, type Vec3 } from '../shared/world'
+import {
+  activeMap,
+  boxes,
+  setActiveMap,
+  type MapId,
+  type Vec3,
+} from '../shared/world'
+import { DEFAULT_MAP } from '../shared/maps'
 import { EYE, WEAPONS, spray, weaponOrder, type Weapon } from '../shared/physics'
 import type { GameEvent, Player } from '../shared/protocol'
-const colors = {
-  stone: 0xc5ab88,
-  teal: 0x416d6a,
-  wood: 0x957650,
-  dark: 0x26383b,
-  trim: 0xead2a8,
-}
 type Piece = {
   x: number
   y: number
@@ -164,6 +164,13 @@ export class World {
   stoneSurface!: T.CanvasTexture
   woodSurface!: T.CanvasTexture
   glow!: T.CanvasTexture
+  mapGroup = new T.Group()
+  mapId: MapId = DEFAULT_MAP
+  hemi!: T.HemisphereLight
+  sun!: T.DirectionalLight
+  fill!: T.DirectionalLight
+  skyTexture?: T.CanvasTexture
+  private mapMaterials: T.Material[] = []
   post!: PostFX
   kick = 0
   slash = 0
@@ -190,14 +197,12 @@ export class World {
     this.renderer.toneMappingExposure = 1.16
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
-    this.scene.background = this.makeSky()
-    this.scene.fog = new T.Fog(0xc8cdb9, 62, 155)
-    this.scene.add(new T.HemisphereLight(0xdceefd, 0x9b7958, 2.6))
-    const sun = new T.DirectionalLight(0xffe3af, 3.1)
-    sun.position.set(-28, 46, 23)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048)
-    Object.assign(sun.shadow.camera, {
+    this.hemi = new T.HemisphereLight(0xdceefd, 0x9b7958, 2.6)
+    this.sun = new T.DirectionalLight(0xffe3af, 3.1)
+    this.sun.position.set(-28, 46, 23)
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(2048, 2048)
+    Object.assign(this.sun.shadow.camera, {
       left: -40,
       right: 40,
       top: 40,
@@ -207,17 +212,16 @@ export class World {
     })
     // three does not refresh the shadow camera on its own. Without this line the
     // ortho box stays at the 10 m default and only the arena centre gets shadows.
-    sun.shadow.camera.updateProjectionMatrix()
-    sun.shadow.bias = -0.0004
-    sun.shadow.normalBias = 0.035
-    this.scene.add(sun)
-    const fill = new T.DirectionalLight(0xa9d0c8, 0.5)
-    fill.position.set(32, 17, -28)
-    this.scene.add(fill)
+    this.sun.shadow.camera.updateProjectionMatrix()
+    this.sun.shadow.bias = -0.0004
+    this.sun.shadow.normalBias = 0.035
+    this.fill = new T.DirectionalLight(0xa9d0c8, 0.5)
+    this.fill.position.set(32, 17, -28)
+    this.scene.add(this.hemi, this.sun, this.fill, this.mapGroup)
     this.glow = this.makeGlow()
     this.stoneSurface = this.makeSurface('stone')
     this.woodSurface = this.makeSurface('wood')
-    this.buildMap()
+    this.loadMap(DEFAULT_MAP)
     this.buildEffects()
     this.buildDust()
     // This fill belongs to the view model. Adding it to the arena washed every
@@ -307,21 +311,50 @@ export class World {
     texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
     return texture
   }
-  makeSky() {
+  loadMap(id: MapId) {
+    setActiveMap(id)
+    this.mapId = id
+    this.clearMap()
+    const theme = activeMap.theme
+    this.skyTexture?.dispose()
+    this.skyTexture = this.makeSky(theme.sky, theme.glow)
+    this.scene.background = this.skyTexture
+    this.scene.fog = new T.Fog(theme.fog.color, theme.fog.near, theme.fog.far)
+    this.hemi.color.setHex(theme.hemi.sky)
+    this.hemi.groundColor.setHex(theme.hemi.ground)
+    this.hemi.intensity = theme.hemi.intensity
+    this.sun.color.setHex(theme.sun.color)
+    this.sun.intensity = theme.sun.intensity
+    this.sun.position.set(...theme.sun.position)
+    this.fill.color.setHex(theme.fill.color)
+    this.fill.intensity = theme.fill.intensity
+    this.buildMap()
+  }
+  private clearMap() {
+    for (const child of [...this.mapGroup.children]) {
+      this.mapGroup.remove(child)
+      child.traverse((o) => {
+        if (o instanceof T.Mesh || o instanceof T.Line) o.geometry.dispose()
+      })
+    }
+    for (const material of this.mapMaterials) material.dispose()
+    this.mapMaterials = []
+  }
+  makeSky(stops: [string, string, string, string], glowColor: string) {
     const c = document.createElement('canvas')
     c.width = 1024
     c.height = 512
     const ctx = c.getContext('2d')!
     const g = ctx.createLinearGradient(0, 0, 0, 512)
-    g.addColorStop(0, '#5c8ea5')
-    g.addColorStop(0.38, '#9fc2c8')
-    g.addColorStop(0.58, '#ded9c0')
-    g.addColorStop(1, '#c9b18f')
+    g.addColorStop(0, stops[0])
+    g.addColorStop(0.38, stops[1])
+    g.addColorStop(0.58, stops[2])
+    g.addColorStop(1, stops[3])
     ctx.fillStyle = g
     ctx.fillRect(0, 0, 1024, 512)
     const glow = ctx.createRadialGradient(300, 165, 0, 300, 165, 300)
-    glow.addColorStop(0, 'rgba(255,242,206,0.95)')
-    glow.addColorStop(0.22, 'rgba(255,226,172,0.42)')
+    glow.addColorStop(0, glowColor)
+    glow.addColorStop(0.22, glowColor)
     glow.addColorStop(1, 'rgba(255,226,172,0)')
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, 1024, 512)
@@ -329,11 +362,15 @@ export class World {
     for (let n = 0; n < 16; n++) {
       const x = Math.random() * 1024,
         y = 40 + Math.random() * 170,
-        w = 90 + Math.random() * 210
+        w = 90 + Math.random() * 210,
+        h = 11 + Math.random() * 16
       ctx.fillStyle = '#fffaf0'
-      ctx.beginPath()
-      ctx.ellipse(x, y, w, 11 + Math.random() * 16, 0, 0, Math.PI * 2)
-      ctx.fill()
+      // Draw each cloud on both sides of the seam so the panorama wraps.
+      for (const dx of [-1024, 0, 1024]) {
+        ctx.beginPath()
+        ctx.ellipse(x + dx, y, w, h, 0, 0, Math.PI * 2)
+        ctx.fill()
+      }
     }
     ctx.globalAlpha = 1
     const texture = new T.CanvasTexture(c)
@@ -342,6 +379,7 @@ export class World {
     return texture
   }
   buildMap() {
+    const palette = activeMap.theme.palette
     const batches = new Map<number, T.BufferGeometry[]>()
     const add = (
       x: number,
@@ -369,7 +407,7 @@ export class World {
       batches.get(color)!.push(g)
     }
     for (const b of boxes) {
-      add(b.x, b.y, b.z, b.w, b.h, b.d, colors[b.material])
+      add(b.x, b.y, b.z, b.w, b.h, b.d, palette[b.material])
       if (b.material === 'stone' && b.h > 2) {
         add(
           b.x,
@@ -378,10 +416,11 @@ export class World {
           b.w + 0.15,
           0.16,
           b.d + 0.15,
-          0xdfc6a1,
+          palette.trim,
         )
       }
     }
+    if (activeMap.id === 'quarry') {
     // Fine masonry lines, grouped into a handful of draw calls.
     for (let z = -21; z < 23; z += 2)
       for (const x of [-23.98, 23.98]) {
@@ -412,13 +451,17 @@ export class World {
     }
     for (let x = -21.5; x < -8; x += 0.65)
       add(x, 6, -5.2, 0.22, 0.18, 5.6, 0xb9a581)
-    // Container corrugation and corner hardware.
-    for (let z = 5; z <= 11; z += 0.35)
-      add(-8.38, 1.4, z, 0.08, 2.7, 0.1, 0x557f78)
-    for (let x = 10.5; x <= 15.5; x += 0.35)
-      add(x, 1.3, -9.46, 0.1, 2.5, 0.08, 0x557f78)
-    for (const z of [4.85, 11.15])
-      for (const x of [-11.55, -8.45]) add(x, 1.45, z, 0.1, 2.9, 0.1, 0x263f3d)
+    }
+    // Container corrugation on every tall accent block.
+    for (const b of boxes.filter((b) => b.material === 'teal' && b.h > 2)) {
+      if (b.w > b.d) {
+        for (let x = b.x - b.w / 2 + 0.2; x < b.x + b.w / 2; x += 0.35)
+          add(x, b.y, b.z + b.d / 2 + 0.03, 0.08, b.h * 0.92, 0.1, palette.dark)
+      } else {
+        for (let z = b.z - b.d / 2 + 0.2; z < b.z + b.d / 2; z += 0.35)
+          add(b.x + b.w / 2 + 0.03, b.y, z, 0.1, b.h * 0.92, 0.08, palette.dark)
+      }
+    }
     // Crate battens and dark metal straps.
     for (const b of boxes.filter((b) => b.material === 'wood')) {
       for (let h = -b.h / 2 + 0.1; h < b.h / 2; h += 0.3)
@@ -427,39 +470,95 @@ export class World {
         add(b.x + x * b.w, b.y, b.z + b.d / 2 + 0.03, 0.1, b.h, 0.05, 0x3b4744)
     }
     // Roof skylights, drainage, painted lane marks and low stone kerbs.
-    for (const x of [11, 14, 17, 20]) add(x, 7.68, 5, 1.6, 0.1, 7.3, 0x678785)
-    for (let z = -21; z < 22; z += 3) {
-      add(6.5, 0.015, z, 0.13, 0.015, 1.3, 0xe7d7b8)
+    if (activeMap.id === 'quarry') {
+      for (const x of [11, 14, 17, 20])
+        add(x, 7.68, 5, 1.6, 0.1, 7.3, 0x678785)
+      for (let z = -21; z < 22; z += 3)
+        add(6.5, 0.015, z, 0.13, 0.015, 1.3, 0xe7d7b8)
+      for (let z = -18; z < 22; z += 1.1)
+        add(-22.7, 0.08, z, 0.5, 0.16, 0.9, 0xd2bd9c)
+      add(3.4, 6.8, -2.74, 0.65, 0.7, 0.06, 0x386460)
+      add(3.4, 6.8, -2.78, 0.08, 0.45, 0.02, 0xe3ceaa)
     }
-    for (let z = -18; z < 22; z += 1.1) {
-      add(-22.7, 0.08, z, 0.5, 0.16, 0.9, 0xd2bd9c)
+    if (activeMap.id === 'foundry') {
+      for (let z = -18; z <= 18; z += 4)
+        add(0, 0.02, z, 46, 0.015, 0.12, palette.trim)
+      add(-14, 2.3, -8.46, 5, 1.2, 0.08, 0xff9254)
+      add(-9.46, 2.4, -12, 0.08, 1.1, 3.6, 0xff9254)
+      for (const x of [-18, 0, 18]) {
+        add(x, 7.3, -17, 0.18, 0.18, 14, palette.dark)
+        add(x, 7.3, 17, 0.18, 0.18, 14, palette.dark)
+      }
+      for (const [x, z] of [
+        [-10, -5],
+        [10, 5],
+        [-5, 18],
+        [12, -18],
+      ])
+        add(x, 7.2, z, 0.5, 0.12, 0.5, 0xffd8a0)
+      add(0, 5.04, 8.9, 30, 0.08, 0.08, palette.trim)
     }
-    add(3.4, 6.8, -2.74, 0.65, 0.7, 0.06, 0x386460)
-    add(3.4, 6.8, -2.78, 0.08, 0.45, 0.02, 0xe3ceaa)
-    // Distant quarry terraces surround the arena instead of an empty horizon.
+    if (activeMap.id === 'ridge') {
+      add(-1.2, 3.2, 1.04, 1.2, 2.4, 0.06, palette.dark)
+      add(1.3, 3.8, 1.04, 0.9, 1.1, 0.06, palette.dark)
+      add(3.04, 2.4, -2, 0.08, 2.2, 1.6, palette.dark)
+      add(-17, 3.85, -14, 0.22, 0.22, 7.4, palette.wood, 0.15)
+      add(16, 3.45, 14, 0.2, 0.2, 6, palette.wood, -0.1)
+      for (const [x, z] of [
+        [-17, 3.82],
+        [-6, 0.78],
+        [13, 0.72],
+        [16, 3.4],
+      ])
+        add(x, 0.1, z, 5, 0.02, 0.08, 0x9c7a58)
+    }
+    // Distinct silhouettes surround each arena instead of an empty horizon.
     for (let i = 0; i < 28; i++) {
-      const angle = (i / 28) * Math.PI * 2,
-        r = 51 + Math.sin(i * 5) * 7,
-        h = 9 + Math.sin(i * 3.2) * 5
-      add(
-        Math.sin(angle) * r,
-        h / 2 - 1,
-        Math.cos(angle) * r,
-        14,
-        h,
-        13,
-        i % 3 === 0 ? 0x9ca59b : 0xbaac95,
-        angle * 0.6,
-      )
+      const angle = (i / 28) * Math.PI * 2
+      if (activeMap.theme.surround === 'foundry') {
+        const r = 47 + Math.sin(i * 4.3) * 6,
+          h = 13 + Math.sin(i * 2.7) * 7
+        add(
+          Math.sin(angle) * r,
+          h / 2 - 1,
+          Math.cos(angle) * r,
+          7,
+          h,
+          7,
+          i % 2 === 0 ? 0x3b484e : 0x654a3c,
+          angle * 0.8,
+        )
+      } else if (activeMap.theme.surround === 'ridge') {
+        const r = 54 + Math.sin(i * 5) * 8,
+          h = 5 + Math.sin(i * 3.1) * 4
+        add(
+          Math.sin(angle) * r,
+          h / 2 - 1,
+          Math.cos(angle) * r,
+          22,
+          h,
+          15,
+          i % 3 === 0 ? 0xa8714c : 0xc08a5a,
+          angle * 0.5,
+        )
+      } else {
+        const r = 51 + Math.sin(i * 5) * 7,
+          h = 9 + Math.sin(i * 3.2) * 5
+        add(
+          Math.sin(angle) * r,
+          h / 2 - 1,
+          Math.cos(angle) * r,
+          14,
+          h,
+          13,
+          i % 3 === 0 ? 0x9ca59b : 0xbaac95,
+          angle * 0.6,
+        )
+      }
     }
-    add(0, -1.5, 0, 180, 1, 180, 0xbaaa8e)
+    add(0, -1.5, 0, 180, 1, 180, activeMap.theme.ground)
     // Sparse desert plants, steel lamps, ochre cables.
-    for (const [x, z] of [
-      [-22, 19],
-      [22, -19],
-      [-6, -20],
-      [21, 20],
-    ]) {
+    for (const [x, z] of activeMap.plants) {
       add(x, 0.4, z, 1.2, 0.8, 1.2, 0x9d7355)
       for (let n = 0; n < 5; n++)
         add(
@@ -479,54 +578,59 @@ export class World {
       const mesh = new T.Mesh(merged, this.worldMaterial(color))
       mesh.castShadow = true
       mesh.receiveShadow = true
-      this.scene.add(mesh)
+      this.mapGroup.add(mesh)
       for (const g of geoms) g.dispose()
     }
-    const wire = new T.Line(
-      new T.BufferGeometry().setFromPoints(
-        Array.from(
-          { length: 30 },
-          (_, i) =>
-            new T.Vector3(
-              -21 + i * 1.5,
-              8 - Math.sin((i / 29) * Math.PI) * 2,
-              -5,
-            ),
+    if (activeMap.id === 'quarry') {
+      const wire = new T.Line(
+        new T.BufferGeometry().setFromPoints(
+          Array.from(
+            { length: 30 },
+            (_, i) =>
+              new T.Vector3(
+                -21 + i * 1.5,
+                8 - Math.sin((i / 29) * Math.PI) * 2,
+                -5,
+              ),
+          ),
         ),
-      ),
-      new T.LineBasicMaterial({ color: 0x474944 }),
-    )
-    this.scene.add(wire)
-    // Three angular fabric shades add a distinct silhouette.
-    const sail = new T.BufferGeometry()
-    sail.setAttribute(
-      'position',
-      new T.Float32BufferAttribute(
-        [-21, 6.2, -7, -8, 6.2, -7, -19, 6.1, -2],
-        3,
-      ),
-    )
-    sail.computeVertexNormals()
-    const fabric = new T.Mesh(
-      sail,
-      new T.MeshStandardMaterial({
-        color: 0xd1af78,
-        side: T.DoubleSide,
-        roughness: 1,
-      }),
-    )
-    fabric.castShadow = true
-    this.scene.add(fabric)
+        new T.LineBasicMaterial({ color: 0x474944 }),
+      )
+      this.mapGroup.add(wire)
+      this.mapMaterials.push(wire.material)
+      // Three angular fabric shades add a distinct silhouette.
+      const sail = new T.BufferGeometry()
+      sail.setAttribute(
+        'position',
+        new T.Float32BufferAttribute(
+          [-21, 6.2, -7, -8, 6.2, -7, -19, 6.1, -2],
+          3,
+        ),
+      )
+      sail.computeVertexNormals()
+      const fabric = new T.Mesh(
+        sail,
+        new T.MeshStandardMaterial({
+          color: 0xd1af78,
+          side: T.DoubleSide,
+          roughness: 1,
+        }),
+      )
+      fabric.castShadow = true
+      this.mapGroup.add(fabric)
+      this.mapMaterials.push(fabric.material)
+    }
   }
   worldMaterial(color: number) {
     const existing = this.worldMats.get(color)
     if (existing) return existing
+    const palette = activeMap.theme.palette
     const material = new T.MeshStandardMaterial({
       color,
-      map: color === colors.wood ? this.woodSurface : this.stoneSurface,
+      map: color === palette.wood ? this.woodSurface : this.stoneSurface,
       vertexColors: true,
       roughness: 0.92,
-      metalness: color === colors.teal ? 0.16 : 0,
+      metalness: color === palette.teal ? 0.16 : 0,
       flatShading: true,
     })
     this.worldMats.set(color, material)
@@ -705,7 +809,12 @@ export class World {
   actor(p: Player) {
     const root = new T.Group(),
       seed = [...p.id].reduce((n, c) => n + c.charCodeAt(0), 0),
-      accent = [0x4d7a72, 0x6b5d4a, 0x586b50, 0x5f566d, 0x6f684d][seed % 5]
+      accent =
+        p.team === 0
+          ? 0xc9793f
+          : p.team === 1
+            ? 0x3f7898
+            : [0x4d7a72, 0x6b5d4a, 0x586b50, 0x5f566d, 0x6f684d][seed % 5]
     const torso = this.assemble(
       [
         { x: 0, y: 1.04, z: 0, w: 0.58, h: 0.52, d: 0.32, c: accent },

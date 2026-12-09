@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { SoloSession, readStats } from '../src/shared/session'
 import { idleInput } from '../src/shared/physics'
 import { route } from '../src/shared/navigation'
-import { spawns } from '../src/shared/world'
+import { DEFAULT_MAP, MAPS, MAP_IDS, setActiveMap } from '../src/shared/world'
 const memory = () => {
   const values = new Map<string, string>()
   return { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v) } }
@@ -33,9 +33,34 @@ test('completed rounds save once and survive a new session', () => {
   new SoloSession('Player', store)
   expect(readStats(store)).toEqual({ kills: 25, deaths: 0, wins: 1, matches: 1 })
 })
-test('opponents can navigate between every arena spawn', () => {
-  for (let i = 0; i < spawns.length; i++) for (let j = 0; j < spawns.length; j++)
-    if (i !== j) expect(route(spawns[i], spawns[j]).length).toBeGreaterThan(0)
+test('opponents can navigate between every spawn on every map', () => {
+  for (const id of MAP_IDS) {
+    setActiveMap(id)
+    const spawns = MAPS[id].spawns
+    for (let i = 0; i < spawns.length; i++)
+      for (let j = 0; j < spawns.length; j++)
+        if (i !== j)
+          expect(route(spawns[i], spawns[j]).length).toBeGreaterThan(0)
+  }
+  setActiveMap(DEFAULT_MAP)
+})
+test('team and one shot sessions apply their own rules', () => {
+  const team = new SoloSession('Player', memory(), {
+    modeId: 'tdm',
+    mapId: 'foundry',
+  })
+  expect(team.game.mode.teams).toBe(true)
+  expect(team.game.actors.size).toBe(6)
+  expect(new Set([...team.game.actors.values()].map((a) => a.p.team))).toEqual(
+    new Set([0, 1]),
+  )
+  const insta = new SoloSession('Player', memory(), {
+    modeId: 'instagib',
+    mapId: 'ridge',
+  })
+  expect(insta.game.mode.oneShot).toBe(true)
+  expect(insta.game.actors.get('you')!.p.weapon).toBe('sniper')
+  setActiveMap(DEFAULT_MAP)
 })
 test('bots play a full local round and restart with clean scores', () => {
   const s = new SoloSession('Player', memory())

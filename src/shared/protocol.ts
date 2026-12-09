@@ -1,4 +1,6 @@
 import type { Body, Gun, Weapon } from './physics'
+import type { MapId } from './maps'
+import type { ModeId } from './modes'
 import type { Vec3 } from './world'
 export type Player = Body & {
   id: string
@@ -17,6 +19,7 @@ export type Player = Body & {
   protectedUntil: number
   ack: number
   bot: boolean
+  team: number
   shot: number
 }
 export type GameEvent =
@@ -38,13 +41,17 @@ export type GameEvent =
     }
   | { type: 'rocket'; id: string; from: Vec3; dir: Vec3 }
   | { type: 'explosion'; at: Vec3; radius: number }
-  | { type: 'round'; winner: string | null }
+  | { type: 'round'; winner: string | null; team?: number }
 export type Snapshot = {
   type: 'snapshot'
   time: number
   roundEnds: number
   restartAt: number
   roundId: string
+  mode: ModeId
+  mapId: MapId
+  scoreLimit: number
+  teamScores: [number, number] | null
   players: Player[]
   events: GameEvent[]
 }

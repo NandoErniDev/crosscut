@@ -1,8 +1,9 @@
 # Crosscut
 
-A single-player voxel deathmatch template for Freebuff Sites. One arena, five
-computer opponents, a rifle with controlled spray, a faster knife, and bunny hopping.
-Rounds end at 25 kills or four minutes. Escape pauses the entire simulation.
+A single-player voxel arena shooter for Freebuff Sites. Three arenas (Quarry,
+Foundry and Ridge), three modes (free-for-all, team deathmatch and one-shot
+sniper), five computer opponents, five weapons and bunny hopping. Rounds end on
+a kill or team-score limit, or on the clock. Escape pauses the simulation.
 
 ## Run
 
@@ -39,10 +40,11 @@ leaderboards without a separately designed trusted backend.
 
 ## Customize
 
-- `src/shared/world.ts`: arena geometry, cover and spawn points.
+- `src/shared/maps.ts`: all three arena layouts, cover, spawns and palettes.
+- `src/shared/modes.ts`: kill limits, clocks, teams and weapon rules.
 - `src/shared/physics.ts`: movement, acceleration, air control and weapon spray.
-- `src/shared/navigation.ts`: the bots' ground navigation graph.
-- `src/shared/game.ts`: combat, AI, rounds and respawns.
+- `src/shared/navigation.ts`: the bots' per-map ground navigation grid.
+- `src/shared/game.ts`: combat, teams, AI, rounds and respawns.
 - `src/shared/session.ts`: solo session, pause and local records.
 - `src/client/scene.ts`: procedural voxel art, weapons, lighting and effects.
 - `src/client/style.css`: typography, menu and HUD.
@@ -56,6 +58,7 @@ bun run build
 ```
 
 Tests cover collision, momentum, gun damage, cover, fire rate, spawn protection,
-pausing, persisted round results, navigation between all spawns, and a full bot
-round followed by reset. Browser checks cover starting, movement, firing, weapon
-switching, pause/resume, settings and ending a match.
+teams, one-shot kills, pausing, persisted round results, navigation between all
+spawns on every map, and a full bot round followed by reset. Browser checks cover
+map and mode selection, starting, movement, firing, weapon switching, pause/resume,
+settings and ending a match.

@@ -1,6 +1,10 @@
 import { Game } from './game'
+import { DEFAULT_MAP, type MapId } from './maps'
+import { DEFAULT_MODE, MODES, type ModeId } from './modes'
 import type { Input } from './physics'
 import { emptyStats, type Stats } from './protocol'
+import { setActiveMap } from './world'
+export type SessionOptions = { mapId?: MapId; modeId?: ModeId }
 export type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void }
 const statsKey = 'crosscut-solo-stats-v1'
 export function readStats(storage: Storage): Stats {
@@ -13,13 +17,21 @@ export function readStats(storage: Storage): Stats {
   } catch { return emptyStats() }
 }
 export class SoloSession {
-  game = new Game()
+  game: Game
   paused = true
   private sequence = 0
-  constructor(name: string, storage: Storage) {
-    this.game.add('you', name)
-    for (const name of ['Flint', 'Mica', 'Slate', 'Onyx', 'Jasper'])
-      this.game.add(name.toLowerCase(), name, true)
+  constructor(name: string, storage: Storage, options: SessionOptions = {}) {
+    setActiveMap(options.mapId ?? DEFAULT_MAP)
+    const mode = MODES[options.modeId ?? DEFAULT_MODE]
+    this.game = new Game(mode.id)
+    this.game.add('you', name, false, mode.teams ? 0 : -1)
+    for (const [index, bot] of ['Flint', 'Mica', 'Slate', 'Onyx', 'Jasper'].entries())
+      this.game.add(
+        bot.toLowerCase(),
+        bot,
+        true,
+        mode.teams ? (index < 2 ? 0 : 1) : -1,
+      )
     this.game.onResult = (_id, earned) => {
       const stats = readStats(storage)
       for (const key of Object.keys(stats) as (keyof Stats)[]) stats[key] += earned[key]
