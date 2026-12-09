@@ -180,8 +180,14 @@ describe('combat', () => {
     g.fire(a)
     expect(c.p.health).toBeLessThan(100)
     c.p.kills = 40
+    const receipts: any[] = []
+    g.onResult = (...result) => receipts.push(result)
     g.tick()
     expect(g.restartAt).toBeGreaterThan(g.time)
+    expect(receipts).toEqual([
+      ['c', { kills: 0, deaths: 0, wins: 1, matches: 0 }],
+    ])
+    expect(g.events.some((e) => e.type === 'round' && e.team === 1)).toBe(true)
   })
   test('one shot mode kills a full health target with one sniper hit', () => {
     const g = new Game('instagib')

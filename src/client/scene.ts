@@ -10,6 +10,7 @@ import {
 } from '../shared/world'
 import { DEFAULT_MAP } from '../shared/maps'
 import { EYE, WEAPONS, spray, weaponOrder, type Weapon } from '../shared/physics'
+import { TEAM_COLORS } from '../shared/modes'
 import type { GameEvent, Player } from '../shared/protocol'
 type Piece = {
   x: number
@@ -811,9 +812,9 @@ export class World {
       seed = [...p.id].reduce((n, c) => n + c.charCodeAt(0), 0),
       accent =
         p.team === 0
-          ? 0xc9793f
+          ? TEAM_COLORS[0]
           : p.team === 1
-            ? 0x3f7898
+            ? TEAM_COLORS[1]
             : [0x4d7a72, 0x6b5d4a, 0x586b50, 0x5f566d, 0x6f684d][seed % 5]
     const torso = this.assemble(
       [

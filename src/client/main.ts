@@ -27,7 +27,7 @@ $('app').innerHTML = `
   <div class="map-caption"><span class="map-line"></span><div><span id="mapName">Quarry</span><small id="mapBlurb">First to 25</small></div><span class="map-number" id="mapNumber">01</span></div>
   <footer><button id="controls" class="quiet">${icon('target')} Controls</button><button id="settings" class="quiet">${icon('gear')} Settings</button></footer>
  </div>
- <div id="hud" hidden><div class="match-top"><span id="matchName">Quarry</span><div id="matchClock">4:00</div><span id="matchScore">0 / 25</span></div><div class="connection"><span id="fps">— fps</span></div><div id="feed"></div><div id="crosshair"><i></i><i></i><i></i><i></i></div><div id="hitmarker"></div><div id="damage"></div><div id="lowHealth"></div><div id="killConfirm"></div><div id="respawn" hidden></div><div class="health"><span class="health-icon">+</span><span id="health">100</span><div class="health-track"><i id="healthBar"></i></div></div><div class="weapon"><div class="weapon-title"><span id="weaponName">Ak-47</span><kbd id="weaponKey">1</kbd></div><div id="ammo">30 <small>/ 30</small></div><div id="reloadProgress"><i></i></div></div><div id="weapons"></div><div id="scope" hidden><i class="scope-h"></i><i class="scope-v"></i><b class="scope-ring"></b></div><div class="game-bottom"><span id="speed"></span><span><kbd>tab</kbd> Score <kbd>esc</kbd> Menu</span></div></div>
+ <div id="hud" hidden><div class="match-top"><span id="matchName">Quarry</span><div id="matchClock">4:00</div><span id="matchScore">0 / 25</span><span id="teamTag" class="team-tag" hidden></span></div><div class="connection"><span id="fps">— fps</span></div><div id="feed"></div><div id="crosshair"><i></i><i></i><i></i><i></i></div><div id="hitmarker"></div><div id="damage"></div><div id="lowHealth"></div><div id="killConfirm"></div><div id="respawn" hidden></div><div class="health"><span class="health-icon">+</span><span id="health">100</span><div class="health-track"><i id="healthBar"></i></div></div><div class="weapon"><div class="weapon-title"><span id="weaponName">Ak-47</span><kbd id="weaponKey">1</kbd></div><div id="ammo">30 <small>/ 30</small></div><div id="reloadProgress"><i></i></div></div><div id="weapons"></div><div id="scope" hidden><i class="scope-h"></i><i class="scope-v"></i><b class="scope-ring"></b></div><div class="game-bottom"><span id="speed"></span><span><kbd>tab</kbd> Score <kbd>esc</kbd> Menu</span></div></div>
  <div id="pause" class="scrim" hidden><section class="dialog compact"><div class="eyebrow">Crosscut</div><h2>Paused.</h2><button id="resume" class="primary">Resume ${icon('arrow')}</button><button id="freeLook" class="secondary" hidden>Play without mouse capture</button><button id="pauseSettings" class="secondary">Settings</button><button id="leave" class="quiet">End match</button></section></div>
  <div id="scoreboard" class="scrim" hidden><section class="dialog score-dialog"><div class="dialog-heading"><div><div class="eyebrow" id="scoreLabel">Deathmatch</div><h2 id="scoreTitle">Quarry</h2></div><span id="roundCountdown"></span></div><div class="score-head"><span>Player</span><span>Kills</span><span>Deaths</span></div><div id="scoreRows"></div></section></div>
  <div id="modal" class="scrim" hidden><section class="dialog"><div class="dialog-heading"><h2 id="modalTitle"></h2><button id="modalClose" class="icon-button" aria-label="Close">${icon('close')}</button></div><div id="modalBody"></div></section></div>
@@ -331,7 +331,7 @@ $('controls').onclick = () =>
       ['Aim / scope', 'Right click'],
       ['Jump / bunny hop', 'Hold space'],
       ['Reload', 'r'],
-      ['Weapon', '1 2 3 4 5 · wheel'],
+      ['Weapon', forcedWeapon() ? 'Sniper only' : '1 2 3 4 5 · wheel'],
       ['Recenter view', 'v'],
       ['Score', 'tab'],
       ['Menu', 'esc'],
@@ -469,7 +469,7 @@ function updateScore() {
           : ranked[0].name + ' wins'
         : 'Good warm-up.'
     : score
-      ? `${map.name} · ${score[0]}–${score[1]}`
+      ? `${map.name} · ${TEAM_NAMES[0]} ${score[0]}–${score[1]} ${TEAM_NAMES[1]}`
       : map.name
   $('roundCountdown').textContent = s.restartAt
     ? 'Next round in ' + Math.max(0, Math.ceil(s.restartAt - s.time))
@@ -492,8 +492,11 @@ function displayHud() {
     Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
   $('matchName').textContent = `${MAPS[s.mapId].name} · ${mode.short}`
   $('matchScore').textContent = s.teamScores
-    ? `${s.teamScores[0]}–${s.teamScores[1]} / ${s.scoreLimit}`
+    ? `${TEAM_NAMES[0]} ${s.teamScores[0]}–${s.teamScores[1]} ${TEAM_NAMES[1]}`
     : `${p.kills} / ${s.scoreLimit}`
+  $('teamTag').hidden = !s.teamScores
+  if (s.teamScores)
+    $('teamTag').innerHTML = `<i class="team-dot team-${p.team}"></i>You · ${TEAM_NAMES[p.team as 0 | 1]}`
   $('weapons').hidden = !!mode.weapon
   if (mode.weapon) weapon = mode.weapon
   $('health').textContent = String(Math.round(p.health))

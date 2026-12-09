@@ -54,6 +54,7 @@ export const MODES: Record<ModeId, ModeDefinition> = {
 }
 
 export const TEAM_NAMES: [string, string] = ['Amber', 'Tide']
+export const TEAM_COLORS: [number, number] = [0xc9793f, 0x3f7898]
 export const MODE_IDS: ModeId[] = ['dm', 'tdm', 'instagib']
 export const DEFAULT_MODE: ModeId = 'dm'
 export const isModeId = (value: unknown): value is ModeId =>

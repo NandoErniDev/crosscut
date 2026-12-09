@@ -7,6 +7,8 @@
   --lime: #d9f3a7;
   --muted: #a9b4ad;
   --line: rgba(240, 246, 224, 0.14);
+  --team-0: #c9793f;
+  --team-1: #3f7898;
 }
 * {
   box-sizing: border-box;
@@ -947,10 +949,16 @@ kbd {
   margin-right: -3px;
 }
 .team-0 {
-  background: #e39a55;
+  background: var(--team-0);
 }
 .team-1 {
-  background: #64a7c9;
+  background: var(--team-1);
+}
+.team-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #d9e3d2;
 }
 #scoreboard {
   background: #10262880;
@@ -1045,6 +1053,9 @@ kbd {
     right: 20px;
   }
   .game-bottom > span:last-child {
+    display: none;
+  }
+  .team-tag {
     display: none;
   }
 }
