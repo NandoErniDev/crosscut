@@ -329,7 +329,25 @@ export class World {
     this.sun.position.set(...theme.sun.position)
     this.fill.color.setHex(theme.fill.color)
     this.fill.intensity = theme.fill.intensity
+    this.tintAir()
     this.buildMap()
+  }
+  private tintAir() {
+    if (!this.dust) return
+    const material = this.dust.material as T.PointsMaterial
+    const air: Record<string, [number, number, number]> = {
+      shiro: [0xffffff, 0.8, 0.15],
+      cinder: [0xff9858, 0.52, 0.1],
+      skyhold: [0xffffff, 0.62, 0.12],
+      neon: [0x9fe8ff, 0.46, 0.09],
+      lagoon: [0xfff4d2, 0.36, 0.09],
+      canyon: [0xffc08a, 0.4, 0.1],
+      grove: [0xdcffae, 0.58, 0.1],
+    }
+    const [color, opacity, size] = air[this.mapId] ?? [0xfff1d4, 0.34, 0.09]
+    material.color.setHex(color)
+    material.opacity = opacity
+    material.size = size
   }
   private clearMap() {
     for (const child of [...this.mapGroup.children]) {
@@ -340,6 +358,10 @@ export class World {
     }
     for (const material of this.mapMaterials) material.dispose()
     this.mapMaterials = []
+    // World materials are keyed by colour. A map can reuse a hex value for a
+    // different material role, so never carry them into the next arena.
+    for (const material of this.worldMats.values()) material.dispose()
+    this.worldMats.clear()
   }
   makeSky(stops: [string, string, string, string], glowColor: string) {
     const c = document.createElement('canvas')
@@ -359,18 +381,30 @@ export class World {
     glow.addColorStop(1, 'rgba(255,226,172,0)')
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, 1024, 512)
-    ctx.globalAlpha = 0.16
-    for (let n = 0; n < 16; n++) {
-      const x = Math.random() * 1024,
-        y = 40 + Math.random() * 170,
-        w = 90 + Math.random() * 210,
-        h = 11 + Math.random() * 16
-      ctx.fillStyle = '#fffaf0'
-      // Draw each cloud on both sides of the seam so the panorama wraps.
-      for (const dx of [-1024, 0, 1024]) {
-        ctx.beginPath()
-        ctx.ellipse(x + dx, y, w, h, 0, 0, Math.PI * 2)
-        ctx.fill()
+    const surround = activeMap.theme.surround,
+      night = surround === 'cinder' || surround === 'neon'
+    if (night) {
+      for (let n = 0; n < 120; n++) {
+        ctx.globalAlpha = 0.2 + Math.random() * 0.65
+        ctx.fillStyle = n % 7 === 0 ? '#ffe4c8' : '#e7f3ff'
+        const size = 0.6 + Math.random() * 1.5
+        ctx.fillRect(Math.random() * 1024, 15 + Math.random() * 230, size, size)
+      }
+    }
+    if (!night) {
+      ctx.globalAlpha = 0.16
+      for (let n = 0; n < 16; n++) {
+        const x = Math.random() * 1024,
+          y = 40 + Math.random() * 170,
+          w = 90 + Math.random() * 210,
+          h = 11 + Math.random() * 16
+        ctx.fillStyle = '#fffaf0'
+        // Draw each cloud on both sides of the seam so the panorama wraps.
+        for (const dx of [-1024, 0, 1024]) {
+          ctx.beginPath()
+          ctx.ellipse(x + dx, y, w, h, 0, 0, Math.PI * 2)
+          ctx.fill()
+        }
       }
     }
     ctx.globalAlpha = 1
@@ -513,48 +547,154 @@ export class World {
       ])
         add(x, 0.1, z, 5, 0.02, 0.08, 0x9c7a58)
     }
+    if (activeMap.id === 'shiro') {
+      // Paper windows, snow on the eaves and a line of lanterns.
+      for (const [x, z, w, d] of [[-2.55, 0, 0.05, 3], [2.55, 0, 0.05, 3], [0, -2.55, 3, 0.05]]) {
+        add(x, 4.25, z, w, 2.6, d, 0xffd59a)
+        add(x, 5.6, z, w * 1.1, 0.16, d * 1.1, 0x5b3b2d)
+        add(x, 2.9, z, w * 1.1, 0.16, d * 1.1, 0x5b3b2d)
+      }
+      for (const x of [-5.2, -3, 3, 5.2]) add(x, 2.3, 0, 0.8, 0.12, 12.4, 0xf5f2e9)
+      for (let n = 0; n < 22; n++) {
+        const a = n * 2.399, r = 12 + (n % 5) * 3.2
+        add(Math.sin(a) * r, 0.06, Math.cos(a) * r, 2.4 + (n % 3), 0.08, 1.2, 0xffffff)
+      }
+      for (const [x, z] of [[-23, 14], [22, 15], [-23, -8], [20, 7]]) {
+        add(x, 2.2, z, 0.9, 0.14, 0.9, 0xffe2ae)
+        add(x, 2.75, z, 0.12, 0.7, 0.12, 0xd9ae58)
+      }
+    }
+    if (activeMap.id === 'cinder') {
+      // A lava fall on the north wall, with a dark arch around it.
+      for (let n = 0; n < 9; n++) {
+        const h = 0.5 + n * 0.55
+        add(0, h, -22.85, 3.2 - n * 0.18, 0.52, 0.12, n % 3 === 0 ? 0xffd08a : 0xff5a1f)
+      }
+      add(0, 3.2, -22.9, 5.6, 6.6, 0.2, 0x191617)
+      for (const [x, z, w, d] of [[-6, 8, 9, 0.16], [5, -6, 7, 0.16], [-9, -16, 0.16, 8], [10, 13, 0.16, 7]]) {
+        add(x, 0.035, z, w, 0.05, d, 0xff6a24)
+      }
+      for (const [x, z] of [[-12, 5], [8, 14], [-4, -18], [14, -3]]) add(x, 0.05, z, 2.2, 0.06, 2.2, 0xffc06a)
+      for (const [x, z] of [[-18, 8], [17, -9], [-10, -6], [9, 7]]) add(x, 6.2, z, 0.14, 0.9, 0.14, 0xffc46b)
+    }
+    if (activeMap.id === 'skyhold') {
+      // Gold inlay, banners and small floating rocks under the main islands.
+      for (const x of [-12, 12]) {
+        add(x, 5.4, 0, 3.2, 0.08, 0.14, 0xf0d18a)
+        for (const z of [-2.2, 2.2]) add(x, 4.6, z, 0.12, 1.8, 0.12, 0xf0d18a)
+        add(x, 2.95, 3.4, 1.1, 2.4, 0.1, 0x7daebd)
+      }
+      for (const [x, z, y] of [[-14, 2, -1.6], [14, -2, -1.6], [0, 14, -0.7], [0, -12, -0.8]]) add(x, y, z, 4, 1.6, 3.4, 0x9eb1b5)
+      for (let n = 0; n < 16; n++) {
+        const a = n * 1.7, r = 16 + (n % 4) * 3
+        add(Math.sin(a) * r, 8 + (n % 3) * 2.4, Math.cos(a) * r, 4, 1.1, 2.4, 0xf7f2df)
+      }
+      for (const [x, z] of [[-24, 18], [22, -16], [-20, -20], [19, 20]]) add(x, 3.2, z, 0.12, 4, 0.12, 0xf0d18a)
+    }
+    if (activeMap.id === 'neon') {
+      // Lit windows, signs and lane strips make the night district readable.
+      for (let y = 1.2; y < 4.2; y += 1.1)
+        for (let z = 3.8; z < 12; z += 1.6) add(-24.05, y, z, 0.06, 0.42, 0.8, y % 2 ? 0xff4f8b : 0x2de2ff)
+      for (let y = 1.4; y < 6.1; y += 1.2)
+        for (let z = -11.6; z < -2.4; z += 1.5) add(24.05, y, z, 0.06, 0.5, 0.7, y % 2 ? 0x2de2ff : 0xffcc66)
+      for (const [x, z, c] of [[-18, 2.85, 0xff4f8b], [18, -2.15, 0x2de2ff], [-13, 8.25, 0xffcc66], [13, -7.15, 0xff4f8b]])
+        add(x, 3.9, z, 4.4, 0.16, 0.1, c)
+      for (const x of [-9, 0, 9]) add(x, 0.04, 0, 0.18, 0.08, 36, 0x2de2ff)
+      for (const [x, z] of [[-20, 19], [20, -19], [-21, -18], [21, 18]]) {
+        add(x, 1.4, z, 0.16, 2.8, 0.16, 0x111324)
+        add(x, 2.85, z, 0.8, 0.12, 0.8, 0xffcc66)
+      }
+      for (const [x, z] of [[-24, 8], [24, -7]]) add(x, 4.2, z, 0.14, 2.4, 0.14, 0xff4f8b)
+    }
+    if (activeMap.id === 'lagoon') {
+      // Turquoise ripples, white foam and the lighthouse lamp.
+      for (let n = 0; n < 24; n++) {
+        const x = -11 + (n % 8) * 3.1, z = -14 + Math.floor(n / 8) * 3.4
+        add(x, 0.1, z, 2.1, 0.03, 0.1, 0xd5ffff)
+      }
+      for (const x of [-9, 8]) add(x, 0.1, 6, 0.12, 0.04, 6, 0xffffff)
+      add(18, 10.25, -14, 3.4, 0.18, 3.4, 0xffe6a6)
+      add(18, 10.5, -14, 1.1, 0.6, 1.1, 0xfff6d2)
+      for (const [x, z] of [[-1.6, 2], [1.6, 6], [-1.6, 10], [1.6, 14], [-1.6, 18]]) add(x, 1.05, z, 0.22, 0.2, 0.22, 0xffd9a0)
+      for (const [x, z] of [[-23, 18], [23, 19], [-24, -20], [13, 20]]) add(x, 5.35, z, 3.4, 0.12, 1.2, 0x2b8d88)
+    }
+    if (activeMap.id === 'canyon') {
+      // Horizontal strata and rope lines give the mesas their scale.
+      for (const y of [0.8, 1.5, 2.2, 2.9, 3.6, 4.3]) for (const x of [-20, 20]) add(x, y, x < 0 ? 14 : -14, 10.2, 0.1, 10.2, y % 2 ? 0xe0a06d : 0xa65b3e)
+      for (const x of [-7, 7]) for (const y of [1.1, 2.1, 3.1, 4.1]) add(x, y, 0, 4.2, 0.1, 4.2, y % 2 ? 0xe0a06d : 0x9c5138)
+      for (const [x1, x2, z] of [[-9, 9, 0], [-8, 8, -13]]) for (const y of [4.95, 5.2]) add((x1 + x2) / 2, y, z, 18, 0.04, 0.04, 0xffd7a8)
+      for (const [x, z] of [[-24, 12], [24, -12], [-24, -16], [24, 16]]) add(x, 1.2, z, 0.3, 2.4, 0.3, 0x7a4a2e)
+    }
+    if (activeMap.id === 'grove') {
+      // Layered leaf clusters, hanging vines and tiny warm lights.
+      for (const [x, z] of [[-16, 10], [10, 10], [16, -10], [-10, -10]]) {
+        add(x, 5.55, z, 8.5, 0.5, 8.5, 0x4f7351)
+        add(x, 7.95, z, 5.5, 0.4, 5.5, 0x5f855e)
+        for (let n = 0; n < 7; n++) {
+          const a = n * 0.9, r = 3.2 + (n % 3)
+          add(x + Math.sin(a) * r, 4.9 + (n % 2) * 0.7, z + Math.cos(a) * r, 2.2, 0.24, 1.2, 0x6e9866)
+        }
+        for (const [dx, dz] of [[-2.4, 3.2], [2.4, -3.2]]) add(x + dx, 3.5, z + dz, 0.1, 3.2, 0.1, 0x8abf68)
+      }
+      for (let n = 0; n < 24; n++) {
+        const a = n * 2.1, r = 5 + (n % 6) * 2.3
+        add(Math.sin(a) * r, 0.75 + (n % 3) * 0.55, Math.cos(a) * r, 0.16, 0.16, 0.16, 0xffe38a)
+      }
+      for (const [x, z] of [[-22, 18], [22, 20], [-20, -20], [20, -20]]) add(x, 1.0, z, 1.2, 0.12, 1.2, 0xd8c27a)
+    }
     // Distinct silhouettes surround each arena instead of an empty horizon.
-    for (let i = 0; i < 28; i++) {
-      const angle = (i / 28) * Math.PI * 2
-      if (activeMap.theme.surround === 'foundry') {
+    const surround = activeMap.theme.surround
+    for (let i = 0; i < 32; i++) {
+      const angle = (i / 32) * Math.PI * 2,
+        x = Math.sin(angle),
+        z = Math.cos(angle)
+      if (surround === 'foundry') {
         const r = 47 + Math.sin(i * 4.3) * 6,
           h = 13 + Math.sin(i * 2.7) * 7
-        add(
-          Math.sin(angle) * r,
-          h / 2 - 1,
-          Math.cos(angle) * r,
-          7,
-          h,
-          7,
-          i % 2 === 0 ? 0x3b484e : 0x654a3c,
-          angle * 0.8,
-        )
-      } else if (activeMap.theme.surround === 'ridge') {
+        add(x * r, h / 2 - 1, z * r, 7, h, 7, i % 2 === 0 ? 0x3b484e : 0x654a3c, angle * 0.8)
+      } else if (surround === 'ridge') {
         const r = 54 + Math.sin(i * 5) * 8,
           h = 5 + Math.sin(i * 3.1) * 4
-        add(
-          Math.sin(angle) * r,
-          h / 2 - 1,
-          Math.cos(angle) * r,
-          22,
-          h,
-          15,
-          i % 3 === 0 ? 0xa8714c : 0xc08a5a,
-          angle * 0.5,
-        )
+        add(x * r, h / 2 - 1, z * r, 22, h, 15, i % 3 === 0 ? 0xa8714c : 0xc08a5a, angle * 0.5)
+      } else if (surround === 'shiro') {
+        const r = 52 + Math.sin(i * 4.6) * 7,
+          h = 6 + Math.sin(i * 3.4) * 4
+        add(x * r, h / 2 - 1, z * r, 21, h, 15, i % 3 === 0 ? 0xd7e2e2 : 0xe8efec, angle * 0.35)
+        if (i % 4 === 0) add(x * (r - 3), 3.4, z * (r - 3), 1.3, 6.8, 1.3, 0x7d2c27, angle)
+      } else if (surround === 'cinder') {
+        const r = 45 + Math.sin(i * 5.1) * 5,
+          h = 13 + Math.sin(i * 2.8) * 8
+        add(x * r, h / 2 - 1, z * r, 8, h, 8, i % 2 === 0 ? 0x211c1d : 0x382b2b, angle * 0.9)
+        add(x * (r - 3.8), h * 0.7, z * (r - 3.8), 1.1, 0.5, 1.1, 0xff5a1f, angle)
+      } else if (surround === 'skyhold') {
+        const r = 54 + Math.sin(i * 5.4) * 8,
+          y = 7 + Math.sin(i * 2.5) * 7,
+          h = 2.5 + Math.sin(i * 4.1) * 1.4
+        add(x * r, y, z * r, 14, h, 10, i % 3 === 0 ? 0xd7e6ec : 0xeaf2f4, angle * 0.45)
+        add(x * (r + 2), y - h / 2 - 2, z * (r + 2), 6, 4, 5, 0x899fa6, angle * 0.7)
+      } else if (surround === 'neon') {
+        const r = 45 + Math.sin(i * 4.7) * 6,
+          h = 16 + Math.sin(i * 2.6) * 10
+        add(x * r, h / 2 - 1, z * r, 8, h, 8, i % 3 === 0 ? 0x1a1d33 : 0x24233c, angle * 0.7)
+        add(x * (r - 4), h * 0.65, z * (r - 4), 0.22, h * 0.55, 0.22, i % 2 ? 0x2de2ff : 0xff4f8b, angle)
+      } else if (surround === 'lagoon') {
+        const r = 51 + Math.sin(i * 5.2) * 6,
+          h = 5 + Math.sin(i * 3.6) * 4
+        add(x * r, h / 2 - 1, z * r, 19, h, 12, i % 3 === 0 ? 0xb4a173 : 0x8f9b72, angle * 0.5)
+      } else if (surround === 'canyon') {
+        const r = 52 + Math.sin(i * 4.4) * 7,
+          h = 6 + Math.sin(i * 3.2) * 5
+        add(x * r, h / 2 - 1, z * r, 21, h, 14, i % 3 === 0 ? 0xa65b3e : 0xc77a4b, angle * 0.4)
+        add(x * (r - 5), h * 0.55, z * (r - 5), 10, 0.25, 7, 0xe0a06d, angle * 0.4)
+      } else if (surround === 'grove') {
+        const r = 50 + Math.sin(i * 5.6) * 6,
+          h = 9 + Math.sin(i * 3.8) * 4
+        add(x * r, h / 2 - 1, z * r, 2.8, h, 2.8, 0x4e3a29, angle)
+        add(x * r, h + 1.5, z * r, 13, 4.5, 12, i % 3 === 0 ? 0x3d6048 : 0x4f7351, angle * 0.6)
       } else {
         const r = 51 + Math.sin(i * 5) * 7,
           h = 9 + Math.sin(i * 3.2) * 5
-        add(
-          Math.sin(angle) * r,
-          h / 2 - 1,
-          Math.cos(angle) * r,
-          14,
-          h,
-          13,
-          i % 3 === 0 ? 0x9ca59b : 0xbaac95,
-          angle * 0.6,
-        )
+        add(x * r, h / 2 - 1, z * r, 14, h, 13, i % 3 === 0 ? 0x9ca59b : 0xbaac95, angle * 0.6)
       }
     }
     add(0, -1.5, 0, 180, 1, 180, activeMap.theme.ground)
@@ -581,6 +721,14 @@ export class World {
       mesh.receiveShadow = true
       this.mapGroup.add(mesh)
       for (const g of geoms) g.dispose()
+    }
+    if (activeMap.id === 'cinder') {
+      // Two warm lights lift the basalt out of pure black around the vent.
+      const vent = new T.PointLight(0xff6a24, 55, 32, 2)
+      vent.position.set(0, 4.6, 0)
+      const forge = new T.PointLight(0xff8a3f, 35, 22, 2)
+      forge.position.set(-18, 4.2, 8)
+      this.mapGroup.add(vent, forge)
     }
     if (activeMap.id === 'quarry') {
       const wire = new T.Line(
@@ -625,13 +773,33 @@ export class World {
   worldMaterial(color: number) {
     const existing = this.worldMats.get(color)
     if (existing) return existing
-    const palette = activeMap.theme.palette
+    const palette = activeMap.theme.palette,
+      smooth =
+        color === palette.snow ||
+        color === palette.ice ||
+        color === palette.lava ||
+        color === palette.neon,
+      glow = color === palette.lava || color === palette.neon
     const material = new T.MeshStandardMaterial({
       color,
-      map: color === palette.wood ? this.woodSurface : this.stoneSurface,
+      map: smooth
+        ? null
+        : color === palette.wood
+          ? this.woodSurface
+          : this.stoneSurface,
       vertexColors: true,
-      roughness: 0.92,
-      metalness: color === palette.teal ? 0.16 : 0,
+      roughness: color === palette.ice ? 0.42 : color === palette.snow ? 0.8 : 0.92,
+      metalness:
+        color === palette.ice
+          ? 0.12
+          : color === palette.gold
+            ? 0.32
+            : color === palette.teal
+              ? 0.16
+              : 0,
+      emissive: glow ? color : 0x000000,
+      emissiveIntensity:
+        color === palette.lava ? 0.8 : color === palette.neon ? 0.55 : 0,
       flatShading: true,
     })
     this.worldMats.set(color, material)

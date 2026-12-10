@@ -40,7 +40,7 @@ leaderboards without a separately designed trusted backend.
 
 ## Customize
 
-- `src/shared/maps.ts`: all three arena layouts, cover, spawns and palettes.
+- `src/shared/maps.ts`: all ten arena layouts, cover, spawns and palettes.
 - `src/shared/modes.ts`: kill limits, clocks, teams and weapon rules.
 - `src/shared/physics.ts`: movement, acceleration, air control and weapon spray.
 - `src/shared/navigation.ts`: the bots' per-map ground navigation grid.

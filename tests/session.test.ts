@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { SoloSession, readStats } from '../src/shared/session'
-import { idleInput } from '../src/shared/physics'
+import { body, idleInput, move } from '../src/shared/physics'
 import { route } from '../src/shared/navigation'
 import { DEFAULT_MAP, MAPS, MAP_IDS, setActiveMap } from '../src/shared/world'
 const memory = () => {
@@ -44,6 +44,32 @@ test('opponents can navigate between every spawn on every map', () => {
   }
   setActiveMap(DEFAULT_MAP)
 })
+test('all ten arenas load and their signature climbs are reachable', () => {
+  expect(MAP_IDS).toEqual([
+    'quarry', 'foundry', 'ridge', 'shiro', 'cinder', 'skyhold',
+    'neon', 'lagoon', 'canyon', 'grove',
+  ])
+  for (const id of MAP_IDS) {
+    setActiveMap(id)
+    expect(MAPS[id].solids.length).toBeGreaterThan(20)
+    expect(MAPS[id].spawns.length).toBeGreaterThan(0)
+  }
+  const climb = (x: number, z: number, yaw: number, frames: number) => {
+    const b = body(x, 0, z)
+    let top = 0
+    for (let n = 0; n < frames; n++) {
+      move(b, { ...idleInput(), yaw, forward: 1, jump: true })
+      top = Math.max(top, b.y)
+    }
+    return top
+  }
+  setActiveMap('grove')
+  expect(climb(-16, 22, 0, 900)).toBeGreaterThan(5.3)
+  setActiveMap('lagoon')
+  expect(climb(10, -18.9, -Math.PI / 2, 300)).toBeGreaterThan(1.5)
+  setActiveMap(DEFAULT_MAP)
+})
+
 test('team and one shot sessions apply their own rules', () => {
   const team = new SoloSession('Player', memory(), {
     modeId: 'tdm',
